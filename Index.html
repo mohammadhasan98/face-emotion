@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>تشخیص لبخند و ناراحتی چهره</title>
+    <!-- لود کتابخانه Face-api.js از CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.min.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        body {
+            background-color: #0f172a;
+            color: #ffffff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 16px;
+        }
+        .container {
+            position: relative;
+            width: 100%;
+            max-width: 420px;
+            border-radius: 16px;
+            overflow: hidden;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            background: #1e293b;
+        }
+        video {
+            width: 100%;
+            height: auto;
+            display: block;
+            transform: scaleX(-1); /* حالت آینه‌ای برای دوربین سلفی */
+        }
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            transform: scaleX(-1); /* هماهنگی کادر با تصویر آینه‌ای */
+        }
+        .status-card {
+            margin-top: 20px;
+            padding: 16px;
+            width: 100%;
+            max-width: 420px;
+            background: #1e293b;
+            border-radius: 12px;
+            text-align: center;
+            border: 1px solid #334155;
+        }
+        #moodText {
+            font-size: 1.5rem;
+            font-weight: bold;
+            margin-top: 8px;
+            color: #38bdf8;
+            transition: all 0.2s ease;
+        }
+        .loading {
+            font-size: 0.9rem;
+            color: #94a3b8;
+        }
+    </style>
+</head>
+<body>
+
+    <h2 style="margin-bottom: 15px;">پردازش تصویر چهره زنده</h2>
+
+    <div class="container">
+        <video id="video" autoplay playsinline muted></video>
+        <canvas id="overlay"></canvas>
+    </div>
+
+    <div class="status-card">
+        <div class="loading" id="loader">در حال بارگذاری مدل‌های هوش مصنوعی...</div>
+        <div id="moodText">لطفاً صبر کنید</div>
+    </div>
+
+    <script>
+        const video = document.getElementById('video');
+        const overlay = document.getElementById('overlay');
+        const moodText = document.getElementById('moodText');
+        const loader = document.getElementById('loader');
+
+        // مخزن مدل‌های سبک (TinyFaceDetector)
+        const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
+
+        async function init() {
+            try {
+                // 1. بارگذاری وزن‌های مدل سبک برای اجرای روان روی گوشی
+                await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+                await faceapi.nets.faceExpressionNet.loadFromUri(MODEL_URL);
+
+                loader.innerText = "مدل‌ها آماده شدند. در حال دسترسی به دوربین...";
+
+                // 2. راه‌اندازی دوربین سلفی
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        facingMode: "user", // اجبار به استفاده از دوربین جلو
+                        width: { ideal: 640 },
+                        height: { ideal: 480 }
+                    },
+                    audio: false
+                });
+
+                video.srcObject = stream;
+            } catch (err) {
+                loader.innerText = "خطا در دسترسی به دوربین یا بارگذاری مدل: " + err.message;
+            }
+        }
+
+        // 3. شروع پردازش فریم‌ها بعد از باز شدن ویدیو
+        video.addEventListener('play', () => {
+            loader.innerText = "سیستم فعال است. لطفاً روبه‌روی دوربین قرار بگیرید.";
+            
+            const displaySize = { width: video.clientWidth, height: video.clientHeight };
+            faceapi.matchDimensions(overlay, displaySize);
+
+            setInterval(async () => {
+                // تشخیص چهره و استخراج احساسات
+                const detections = await faceapi.detectSingleFace(
+                    video, 
+                    new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 })
+                ).withFaceExpressions();
+
+                const ctx = overlay.getContext('2d');
+                ctx.clearRect(0, 0, overlay.width, overlay.height);
+
+                if (detections) {
+                    const resizedDetections = faceapi.resizeResults(detections, displaySize);
+                    
+                    // رسم کادر مستطیلی دور چهره
+                    faceapi.draw.drawDetections(overlay, resizedDetections);
+
+                    // تحلیل عواطف
+                    const expressions = detections.expressions;
+                    const happyScore = expressions.happy;
+                    const sadScore = expressions.sad;
+
+                    // منطق تشخیص حالت
+                    if (happyScore > 0.65) {
+                        moodText.innerHTML = "😄 در حال خندیدن (شاد)";
+                        moodText.style.color = "#4ade80"; // سبز
+                    } else if (sadScore > 0.45) {
+                        moodText.innerHTML = "😢 ناراحت / غمگین";
+                        moodText.style.color = "#f87171"; // قرمز
+                    } else {
+                        moodText.innerHTML = "😐 حالت چهره: خنثی / عادی";
+                        moodText.style.color = "#94a3b8"; // خاکستری
+                    }
+                } else {
+                    moodText.innerHTML = "چهره‌ای شناسایی نشد";
+                    moodText.style.color = "#e2e8f0";
+                }
+            }, 150); // پردازش هر ۱۵۰ میلی‌ثانیه
+        });
+
+        // اجرای اولیه برنامه
+        init();
+    </script>
+</body>
+</html>
